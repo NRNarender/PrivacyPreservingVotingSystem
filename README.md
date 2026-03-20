@@ -85,8 +85,3 @@ Contributing & Tests
 --------------------
 - This is a student/demo project. To contribute, add unit tests for
   `shamir_secret_sharing.py`, `database.py`, and `voting_coordinator.py`.
-
-License
--------
-- No license file present; assume project is private or academic unless
-  otherwise specified.
