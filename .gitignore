@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+voting_system.db
+.env

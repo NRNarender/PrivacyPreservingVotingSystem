@@ -1,0 +1,17 @@
+# This project uses only Python standard library modules for the current code.
+# Recommended Python version: 3.8+
+#
+# Admin password hashing: the project currently uses PBKDF2 (via hashlib)
+# to hash admin passwords. This avoids adding third-party dependencies while
+# providing a reasonable, standard KDF for password storage.
+#
+# No external pip packages are required for the code in this repository as-is.
+#
+# Optional (stronger) alternatives you can switch to:
+# - bcrypt: pip install bcrypt
+# - argon2-cffi: pip install argon2-cffi
+#
+# If you switch to one of these libraries, add the chosen package and a
+# pinned version below, for example:
+# bcrypt==4.0.1
+# argon2-cffi==21.3.0

@@ -1,0 +1,176 @@
+Privacy-Preserving Voting System
+
+Overview
+--------
+This project implements a simple privacy-preserving voting prototype using a
+2-of-3 Shamir Secret Sharing scheme. The system is designed as a lightweight
+local demo with GUI components and simple network services communicating
+locally via TCP sockets.
+
+Key goals:
+- Demonstrate private vote storage using secret shares (no single server can
+  reconstruct votes alone).
+- Provide a Voter GUI for registration and casting votes.
+- Provide an Admin GUI for administrative tasks (without revealing voter choices).
+- Run registrar and three tally servers that store shares for each vote.
+
+Main components
+---------------
+- `voter_gui.py`
+  - Tkinter-based GUI for voters. Allows registration, token retrieval, casting
+    a vote, and viewing results.
+  - Talks to `VotingCoordinator` (local call) which orchestrates network
+    calls to server processes.
+
+- `admin_gui.py`
+  - Tkinter-based admin console. Admins can manage tokens, candidates,
+    admins, and reset data. Admins cannot see individual vote choices.
+
+- `voting_coordinator.py`
+  - Coordinates the voting protocol, interacts with `VotingDatabase`,
+    generates tokens, splits votes into shares using `ShamirSecretSharing`,
+    and sends shares to tally servers over TCP.
+  - Ports used: registrar 9000, tally servers 8001/8002/8003 (see "Ports").
+
+- `registrar.py`
+  - Simple TCP service that issues and validates tokens. Maintains in-memory
+    mapping of tokens to voter IDs when run as a process.
+
+- `tally_server.py`
+  - TCP service that stores shares for votes. Each server instance stores
+    (vote_id, share_value) pairs and can return them or aggregate shares.
+
+- `database.py`
+  - Uses SQLite (`voting_system.db`) to persist voters, tokens, votes,
+    candidates, and admin users. Contains helper methods used by both GUIs
+    and the coordinator.
+
+- `shamir_secret_sharing.py`
+  - Implements a basic Shamir Secret Sharing scheme (default k=2, n=3).
+  - Provides create_shares and reconstruct_secret functions, plus helper
+    functions for homomorphic share addition.
+
+- `main.py` and `start.py`
+  - Two startup options for launching the voting system.
+  - `start.py` uses `ThreadedVotingSystem` which runs registrar and tally servers
+    in background threads within a single process. Recommended for local testing
+    and packaging as a single executable (e.g., Windows EXE via PyInstaller).
+  - `main.py` uses `VotingSystem` which launches servers as separate processes
+    using subprocess, opening new console windows on Windows. Useful for development
+    when you want to see individual server logs in separate consoles.
+  - Both scripts then open the Voter GUI.
+
+Inter-process protocol (JSON messages)
+-------------------------------------
+Registrar API (TCP JSON requests):
+- `{"action":"ping"}` -> `{"status":"ok","service":"registrar"}`
+- `{"action":"register","voter_id":...,"name":...}` -> success/error
+- `{"action":"get_token","voter_id":...}` -> `{"status":"ok","token":"..."}`
+- `{"action":"validate_token","token":...}` -> validation result
+- `{"action":"mark_token_used","token":...}` -> success/error
+
+Tally server API (TCP JSON requests):
+- `{"action":"ping"}` -> `{"status":"ok","server_id":X}`
+- `{"action":"store_share","vote_id":...,"share_value":...}` -> ok/error
+- `{"action":"get_all_shares"}` -> `{"status":"ok","shares":[...]}`
+- `{"action":"get_share","vote_id":...}` -> specific share or error
+- `{"action":"aggregate_shares","vote_ids":[...}]` -> aggregated share
+
+Database schema (SQLite)
+------------------------
+- voters(voter_id INTEGER PRIMARY KEY, name TEXT NOT NULL (max 16 chars),
+  registration_date TEXT, token TEXT UNIQUE (max 16 chars), token_issued_date TEXT,
+  has_voted INTEGER DEFAULT 0)
+- votes(vote_id TEXT PRIMARY KEY, voter_id TEXT NOT NULL, token TEXT NOT NULL,
+  candidate TEXT NOT NULL, vote_date TEXT NOT NULL, FOREIGN KEY voter_id)
+- candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL
+  (max 16 chars))
+- admin_users(username TEXT PRIMARY KEY (max 16 chars), password TEXT NOT NULL
+  (PBKDF2-SHA256 hash format: pbkdf2_sha256$iterations$salt_hex$hash_hex),
+  created_date TEXT)
+
+Default values: Three default candidates are seeded on first run: "Candidate A",
+"Candidate B", "Candidate C". A default admin user (`admin` / `admin123`) is
+created on first run with password hashed as PBKDF2-SHA256. Field constraints:
+voter names, candidate names, and usernames are limited to 16 characters;
+tokens are limited to 16 characters.
+
+Ports and defaults
+------------------
+- Registrar: 9000
+- Tally servers: 8001, 8002, 8003
+
+How votes flow (high level)
+---------------------------
+1. Voter registers through the Voter GUI (writes to SQLite via `VotingDatabase`).
+2. Voter requests a token. `VotingCoordinator` asks `VotingDatabase` to issue
+   a token (stored in DB). The registrar service exists to demo token issuance
+   in multi-process setups (but the coordinator uses the local DB by default).
+3. When casting a vote, the coordinator converts the vote into a numeric value
+   (1 = chosen candidate here for simplicity), creates shares with Shamir
+   Secret Sharing (2-of-3), and sends one share to each tally server.
+4. Tally servers store shares locally. To tally, the coordinator retrieves shares
+   from the tally servers and reconstructs votes using any 2-of-3 shares.
+
+Security notes & limitations
+---------------------------
+- This is a prototype/demo. It is NOT production ready.
+- Admin passwords are stored as PBKDF2-SHA256 hashes (format:
+  pbkdf2_sha256$iterations$salt_hex$hash_hex) using 100,000 iterations by default.
+  Automatic migration: any existing plaintext admin passwords are hashed on startup
+  the first time the database is accessed, so existing installs are upgraded
+  transparently without manual intervention.
+- Voting tokens and other vote-related values are still stored in the SQLite
+  database in plaintext (tokens are short opaque strings). For production,
+  consider encrypting sensitive fields at rest or using a secure credential store.
+- No TLS or authentication on sockets. Network communications are unencrypted
+  and run on localhost only. For remote deployment, add TLS and mutual authentication.
+- The tally servers rely on the coordinator to request shares; they do not
+  authenticate requests. Add HMAC or client authentication in production.
+- The Shamir implementation uses a large built-in prime (2^256 - 189) and modular
+  arithmetic. For production, review prime choice and ensure share encoding/decoding
+  is suitable for your vote domain.
+
+Testing & running locally
+-------------------------
+Quick options:
+- Single-process threaded servers + GUI (recommended for local testing):
+  `python start.py`
+
+- Multi-process servers + GUI (opens servers in new consoles on Windows):
+  `python main.py`
+
+- Run a single server manually for debugging:
+  - Registrar: `python registrar.py`
+  - Tally server (id 1/2/3): `python tally_server.py 1`
+  - Admin GUI: `python admin_gui.py`
+  - Voter GUI: `python voter_gui.py`
+
+Notes:
+- Database file `voting_system.db` will be created in the working directory on
+  first run. Backup or delete it between runs to reset state.
+- Use the Admin Console to add/remove candidates, reset votes, or create
+  additional admin accounts.
+
+Suggested improvements (next steps)
+----------------------------------
+- **Password hashing**: The project now uses PBKDF2 (standard library) to hash
+  admin passwords and performs automatic migration of existing plaintext passwords
+  on startup. For stronger dedicated schemes (bcrypt or Argon2), install one of
+  those libraries (see `requirements.txt`), update the hashing function in
+  `database.py`, and optionally re-hash stored passwords.
+- **GUI theming**: Both `voter_gui.py` and `admin_gui.py` use custom color schemes
+  (defined in COLORS dicts) for a professional appearance. Consider adding themes
+  or customization options if needed.
+- Add TLS and authentication for all TCP endpoints.
+- Replace plaintext token scheme with verifiable credentials / blind signatures
+  if stronger privacy is required.
+- Implement unit tests for core modules (Shamir functions, database operations,
+  coordinator logic) and CI pipeline.
+- Improve error handling and logging across all components.
+
+Contact / authorship
+--------------------
+- Files are part of a student project demonstrating secret-sharing-based
+  privacy-preserving voting. For questions, inspect functions in the
+  modules listed above or open an issue in your repository.
